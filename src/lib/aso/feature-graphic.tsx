@@ -26,11 +26,18 @@ import {
 import { measurerFor } from "@/lib/aso/font-metrics";
 import { saveFile } from "@/lib/storage";
 import {
+  BADGE_BORDER,
   BADGE_GAP,
+  BADGE_HEIGHT_SHARE,
+  BADGE_LINE_HEIGHT,
+  BADGE_MARGIN_TOP,
+  badgePadX,
+  badgePadY,
+  badgeRowHeight,
   charAdvance,
   FEATURE_GRAPHIC_HEIGHT as H,
   FEATURE_GRAPHIC_WIDTH as W,
-  fitBadgeFontSize,
+  fitBadges,
   fitHeadlineFontSize,
   HEADLINE_LINE_HEIGHT,
   isLightColor,
@@ -108,18 +115,25 @@ export async function renderFeatureGraphic(opts: {
     [fonts.semibold, ...badgeScriptStack],
     charAdvance,
   );
-  const badgeSize =
-    texts.badges.length > 0
-      ? fitBadgeFontSize(
-          texts.badges,
-          fitWidth,
-          measureBadge,
-          badgeShaper?.measure,
-        )
-      : 0;
-  // Réserve verticale des badges: au plus deux rangées (fitBadgeFontSize).
+  const marginTop = texts.headline ? BADGE_MARGIN_TOP : 0;
+  // Badges aussi grands que possible, dans une part de la hauteur de colonne:
+  // le titre garde le reste.
+  const { size: badgeSize, rows: badgeRowCount } = fitBadges({
+    badges: texts.badges,
+    maxWidth: fitWidth,
+    maxHeight: Math.floor(column.height * BADGE_HEIGHT_SHARE) - marginTop,
+    measure: measureBadge,
+    measureToken: badgeShaper?.measure,
+  });
   const badgeReserve =
-    texts.badges.length > 0 ? Math.round((badgeSize + 18) * 2 + 10 + 24) : 0;
+    badgeRowCount > 0
+      ? Math.ceil(badgeRowCount * badgeRowHeight(badgeSize) + marginTop)
+      : 0;
+  // Pastille pleine dans la couleur du texte, texte dans la couleur du fond:
+  // lisible sur n'importe quelle illustration, même en vignette.
+  const badgeInk = isLightColor(template.textColor)
+    ? (template.backgroundGradientTo ?? template.backgroundColor)
+    : "#ffffff";
   const headlineSize = texts.headline
     ? fitHeadlineFontSize({
         text: texts.headline,
@@ -234,7 +248,7 @@ export async function renderFeatureGraphic(opts: {
               // RTL: premier badge à droite (row-reverse part du bord droit).
               flexDirection: rtl ? "row-reverse" : "row",
               justifyContent: "flex-start",
-              marginTop: texts.headline ? 24 : 0,
+              marginTop,
             }}
           >
             {texts.badges.map((badge, i) => (
@@ -245,17 +259,15 @@ export async function renderFeatureGraphic(opts: {
                   marginRight: rtl ? 0 : BADGE_GAP,
                   marginLeft: rtl ? BADGE_GAP : 0,
                   marginBottom: BADGE_GAP,
-                  padding: "8px 16px",
+                  padding: `${badgePadY(badgeSize)}px ${badgePadX(badgeSize)}px`,
                   borderRadius: 999,
                   fontSize: badgeSize,
                   fontWeight: 600,
-                  color: template.textColor,
-                  background: light
-                    ? "rgba(255,255,255,0.16)"
-                    : "rgba(0,0,0,0.06)",
-                  border: light
-                    ? "1.5px solid rgba(255,255,255,0.38)"
-                    : "1.5px solid rgba(0,0,0,0.18)",
+                  lineHeight: BADGE_LINE_HEIGHT,
+                  color: badgeInk,
+                  background: template.textColor,
+                  border: `${BADGE_BORDER}px solid ${template.textColor}`,
+                  boxShadow: "0 4px 14px rgba(0,0,0,0.22)",
                   ...(rtl ? { flexDirection: "row-reverse" as const } : {}),
                   ...(badgeShaper
                     ? { columnGap: badgeShaper.spaceAdvance * badgeSize }
@@ -265,8 +277,8 @@ export async function renderFeatureGraphic(opts: {
                 {badgeShaper
                   ? shapedWords(badgeShaper, badge, {
                       fontSize: badgeSize,
-                      lineHeight: "normal",
-                      color: template.textColor,
+                      lineHeight: BADGE_LINE_HEIGHT,
+                      color: badgeInk,
                     })
                   : rtl
                     ? rtlTokens(badge).map((token, j) => (

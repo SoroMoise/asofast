@@ -20,8 +20,8 @@ export const FEATURE_GRAPHIC_HEIGHT = 500;
  * éléments importants dans cette même zone.
  */
 export const SAFE_MARGIN_X = 96;
-/** Marge verticale de la colonne de texte. */
-export const TEXT_PAD_Y = 64;
+/** Marge verticale de la colonne de texte (le Play Store recadre peu en hauteur). */
+export const TEXT_PAD_Y = 44;
 export const MAX_BADGES = 3;
 export const MAX_HEADLINE_LENGTH = 60;
 export const MAX_BADGE_LENGTH = 32;
@@ -402,10 +402,97 @@ export function fitHeadlineFontSize(opts: {
   return min;
 }
 
-/** Padding horizontal (2 × 16) + bordure (2 × 1,5) d'un badge, en px. */
-export const BADGE_CHROME_X = 2 * 16 + 3;
 /** Marge après CHAQUE badge (dernier compris), en px: cf. le rendu. */
-export const BADGE_GAP = 10;
+export const BADGE_GAP = 12;
+/** Bordure d'un badge, en px (par côté). */
+export const BADGE_BORDER = 2;
+/** Interligne des badges: fixé (pas "normal") pour que la réserve soit exacte. */
+export const BADGE_LINE_HEIGHT = 1.5;
+/** Espace entre le titre et les badges, en px. */
+export const BADGE_MARGIN_TOP = 28;
+/** Part maximale de la hauteur de colonne que les badges peuvent occuper. */
+export const BADGE_HEIGHT_SHARE = 0.45;
+export const BADGE_MAX_FONT_SIZE = 32;
+export const BADGE_MIN_FONT_SIZE = 14;
+export const BADGE_MAX_ROWS = 3;
+
+/** Padding horizontal d'un badge (par côté), proportionnel à sa police. */
+export function badgePadX(fontSize: number): number {
+  return Math.round(fontSize * 0.6);
+}
+
+/** Padding vertical d'un badge (par côté), proportionnel à sa police. */
+export function badgePadY(fontSize: number): number {
+  return Math.round(fontSize * 0.38);
+}
+
+/** Hauteur d'une rangée de badges, marge basse comprise, en px. */
+export function badgeRowHeight(fontSize: number): number {
+  return (
+    fontSize * BADGE_LINE_HEIGHT +
+    2 * badgePadY(fontSize) +
+    2 * BADGE_BORDER +
+    BADGE_GAP
+  );
+}
+
+function badgeRows(
+  badges: string[],
+  size: number,
+  maxWidth: number,
+  measure: MeasureChar,
+  measureToken?: MeasureToken,
+): number | null {
+  let rows = 1;
+  let current = 0;
+  for (const badge of badges) {
+    // Le moteur compte la marge de chaque badge dans la largeur de la rangée.
+    const w =
+      tokenWidth(badge, measure, measureToken) * size +
+      2 * badgePadX(size) +
+      2 * BADGE_BORDER +
+      BADGE_GAP;
+    if (w > maxWidth) return null;
+    if (current + w <= maxWidth) current += w;
+    else {
+      rows++;
+      current = w;
+    }
+  }
+  return rows;
+}
+
+/**
+ * Plus grande taille de badge qui tient en largeur, sur au plus `maxRows`
+ * rangées, et dont la hauteur totale reste sous `maxHeight`.
+ */
+export function fitBadges(opts: {
+  badges: string[];
+  maxWidth: number;
+  maxHeight?: number;
+  maxRows?: number;
+  measure?: MeasureChar;
+  measureToken?: MeasureToken;
+}): { size: number; rows: number } {
+  const {
+    badges,
+    maxWidth,
+    maxHeight = Infinity,
+    maxRows = BADGE_MAX_ROWS,
+    measure = charAdvance,
+    measureToken,
+  } = opts;
+  if (badges.length === 0) return { size: 0, rows: 0 };
+  for (let size = BADGE_MAX_FONT_SIZE; size >= BADGE_MIN_FONT_SIZE; size--) {
+    const rows = badgeRows(badges, size, maxWidth, measure, measureToken);
+    if (rows === null || rows > maxRows) continue;
+    if (rows * badgeRowHeight(size) <= maxHeight) return { size, rows };
+  }
+  const size = BADGE_MIN_FONT_SIZE;
+  const rows =
+    badgeRows(badges, size, maxWidth, measure, measureToken) ?? badges.length;
+  return { size, rows: Math.min(rows, badges.length) };
+}
 
 /** Taille commune des badges pour qu'ils tiennent sur au plus deux rangées. */
 export function fitBadgeFontSize(
@@ -414,27 +501,8 @@ export function fitBadgeFontSize(
   measure: MeasureChar = charAdvance,
   measureToken?: MeasureToken,
 ): number {
-  for (let size = 20; size >= 13; size--) {
-    let rows = 1;
-    let current = 0;
-    let fits = true;
-    for (const badge of badges) {
-      // Le moteur compte la marge de chaque badge dans la largeur de la rangée.
-      const w =
-        tokenWidth(badge, measure, measureToken) * size + BADGE_CHROME_X + BADGE_GAP;
-      if (w > maxWidth) {
-        fits = false;
-        break;
-      }
-      if (current + w <= maxWidth) current += w;
-      else {
-        rows++;
-        current = w;
-      }
-    }
-    if (fits && rows <= 2) return size;
-  }
-  return 13;
+  return fitBadges({ badges, maxWidth, maxRows: 2, measure, measureToken })
+    .size;
 }
 
 /** Colonne de texte (px), côté et largeur du modèle, dans la zone de sécurité. */

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  badgeRowHeight,
   breakTokens,
   DEFAULT_FEATURE_GRAPHIC_TEMPLATE,
   featureGraphicFingerprintSource,
   fitBadgeFontSize,
+  fitBadges,
   fitHeadlineFontSize,
   isLightColor,
   isRtlLocale,
@@ -142,8 +144,8 @@ describe("layout helpers", () => {
     const word = (token: string) => (token === "क्ष" ? 0.6 : 1);
     expect(lineCount("क्ष क्ष", 100, 250, perChar)).toBeNull();
     expect(lineCount("क्ष क्ष", 100, 250, perChar, word)).toBe(1);
-    expect(fitBadgeFontSize(["क्ष"], 60, perChar)).toBe(13);
-    expect(fitBadgeFontSize(["क्ष"], 60, perChar, word)).toBe(20);
+    expect(fitBadgeFontSize(["क्ष"], 60, perChar)).toBe(14);
+    expect(fitBadgeFontSize(["क्ष"], 60, perChar, word)).toBe(24);
     expect(
       fitHeadlineFontSize({ text: "क्ष", maxWidth: 30, maxHeight: 300, measure: perChar, measureToken: word }),
     ).toBeGreaterThan(fitHeadlineFontSize({ text: "क्ष", maxWidth: 30, maxHeight: 300, measure: perChar }));
@@ -188,8 +190,18 @@ describe("layout helpers", () => {
   });
 
   it("keeps badges on two rows at most when possible", () => {
-    expect(fitBadgeFontSize(["Works offline", "Live rates", "148 currencies"], 480)).toBe(20);
-    expect(fitBadgeFontSize(["x".repeat(80)], 300)).toBe(13);
+    expect(fitBadgeFontSize(["Works offline", "Live rates", "148 currencies"], 480)).toBe(28);
+    expect(fitBadgeFontSize(["x".repeat(80)], 300)).toBe(14);
+  });
+
+  it("grows badges as large as the height budget allows, on up to three rows", () => {
+    const badges = ["Whole family", "Doctor report", "Works offline"];
+    const roomy = fitBadges({ badges, maxWidth: 480 });
+    const tight = fitBadges({ badges, maxWidth: 480, maxHeight: 2 * badgeRowHeight(18) });
+    expect(roomy.size).toBeGreaterThan(tight.size);
+    expect(tight.rows * badgeRowHeight(tight.size)).toBeLessThanOrEqual(2 * badgeRowHeight(18));
+    expect(roomy.rows).toBeLessThanOrEqual(3);
+    expect(fitBadges({ badges: [], maxWidth: 480 })).toEqual({ size: 0, rows: 0 });
   });
 
   it("classifies text colors", () => {
