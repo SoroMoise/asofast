@@ -237,6 +237,16 @@ async function loadProjectIcon(project: Project): Promise<StoreScreenshot | null
   return loadLocalFile(`${project.id}/icon`);
 }
 
+/** Dossier des icônes localisées: `<projet>/icon/locales/<langue>.png|jpg`. */
+export function localeIconDir(projectId: string): string {
+  return `${projectId}/icon/locales`;
+}
+
+/** Icône propre à cette langue (Play Store), ou null. */
+async function loadLocaleIcon(project: Project, locale: string): Promise<StoreScreenshot | null> {
+  return loadLocalFile(localeIconDir(project.id), (name) => /^(.+)\.(png|jpe?g)$/i.exec(name)?.[1] === locale);
+}
+
 async function loadProjectFeatureGraphic(project: Project): Promise<StoreScreenshot | null> {
   return loadLocalFile(`${project.id}/feature-graphic`, (name) => name.startsWith("current."));
 }
@@ -326,7 +336,15 @@ export async function buildUpdatesFromListings(
       if (tabletShots.length > 0) update.screenshotsTablet = tabletShots;
     }
 
-    if (icon) update.icon = icon;
+    // Icône localisée de la langue en priorité; sinon l'icône du projet (que
+    // playstore.ts ne pousse que sur la langue par défaut de la fiche).
+    const localizedIcon = wantsStoreAssets ? await loadLocaleIcon(project, listing.locale) : null;
+    if (localizedIcon) {
+      update.icon = localizedIcon;
+      update.iconLocalized = true;
+    } else if (icon) {
+      update.icon = icon;
+    }
     // Bannière localisée de la langue en priorité; sinon la bannière unique
     // (que playstore.ts ne pousse que sur la langue par défaut de la fiche).
     const localizedGraphic = wantsStoreAssets

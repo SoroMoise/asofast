@@ -161,7 +161,11 @@ export default async function ProjectDetailPage({
 
       {project.store === "playstore" ? (
         <>
-          <AppIconUpload projectId={project.id} userId={project.user_id} />
+          <AppIconUpload
+            projectId={project.id}
+            userId={project.user_id}
+            locales={project.target_locales}
+          />
           <FeatureGraphicCard projectId={project.id} userId={project.user_id} />
         </>
       ) : null}

@@ -4,6 +4,7 @@ import {
   findFeatureGraphicArt,
   hasDefaultFeatureGraphic,
   hasLocaleFeatureGraphic,
+  featureGraphicContextFor,
   loadFeatureGraphicContext,
   measureTextContrast,
   localeFeatureGraphicPaths,
@@ -216,9 +217,9 @@ async function preview(
     typeof body.locale === "string" && projectLocales(project).includes(body.locale)
       ? body.locale
       : project.source_locale;
-  const ctx = loadFeatureGraphicContext(
-    project.id,
-    sanitizeFeatureGraphicTemplate(body.template)
+  const ctx = featureGraphicContextFor(
+    loadFeatureGraphicContext(project.id, sanitizeFeatureGraphicTemplate(body.template)),
+    locale
   );
   try {
     const { texts } = await resolveLocaleFeatureGraphicTexts(ctx, {

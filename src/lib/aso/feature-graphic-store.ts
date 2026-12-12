@@ -186,6 +186,39 @@ export function loadFeatureGraphicContext(
   };
 }
 
+/** Dossier des illustrations propres à une langue: `art-locales/<langue>.<png|jpg>`. */
+export function localeArtDir(projectId: string): string {
+  return `${projectId}/feature-graphic/art-locales`;
+}
+
+/** Chemin de l'illustration propre à cette langue, ou null. */
+export function findLocaleFeatureGraphicArt(projectId: string, locale: string): string | null {
+  const file = listFiles(localeArtDir(projectId)).find(
+    (f) => /^(.+)\.(png|jpe?g)$/i.exec(f.name)?.[1] === locale
+  );
+  return file?.path ?? null;
+}
+
+/**
+ * Contexte de rendu d'une langue: l'illustration propre à la langue si elle
+ * existe (ex. une photo par marché), sinon celle du projet. Son empreinte
+ * entre dans celle de la bannière: changer la photo d'une langue la rend périmée.
+ */
+export function featureGraphicContextFor(
+  ctx: FeatureGraphicContext,
+  locale: string
+): FeatureGraphicContext {
+  const artPath = findLocaleFeatureGraphicArt(ctx.projectId, locale);
+  if (!artPath) return ctx;
+  const art = readFile(artPath);
+  return {
+    ...ctx,
+    artDataUrl: `data:${contentTypeFor(artPath)};base64,${art.toString("base64")}`,
+    artHash: createHash("sha256").update(art).digest("hex"),
+    art,
+  };
+}
+
 export function featureGraphicFingerprint(
   ctx: FeatureGraphicContext,
   manual: boolean,
@@ -210,8 +243,9 @@ export function localeFeatureGraphicStatus(
     return { exists: false, stale: false, stored: null };
   }
   const stored = readLocaleFeatureGraphic(ctx.projectId, locale);
+  const localeCtx = featureGraphicContextFor(ctx, locale);
   const stale =
-    !stored || stored.fingerprint !== featureGraphicFingerprint(ctx, stored.manual, listing);
+    !stored || stored.fingerprint !== featureGraphicFingerprint(localeCtx, stored.manual, listing);
   return { exists: true, stale, stored };
 }
 

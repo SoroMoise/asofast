@@ -411,9 +411,9 @@ export const BADGE_LINE_HEIGHT = 1.5;
 /** Espace entre le titre et les badges, en px. */
 export const BADGE_MARGIN_TOP = 28;
 /** Part maximale de la hauteur de colonne que les badges peuvent occuper. */
-export const BADGE_HEIGHT_SHARE = 0.45;
+export const BADGE_HEIGHT_SHARE = 0.55;
 export const BADGE_MAX_FONT_SIZE = 32;
-export const BADGE_MIN_FONT_SIZE = 14;
+export const BADGE_MIN_FONT_SIZE = 16;
 export const BADGE_MAX_ROWS = 3;
 
 /** Padding horizontal d'un badge (par côté), proportionnel à sa police. */

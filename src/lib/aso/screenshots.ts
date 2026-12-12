@@ -201,6 +201,33 @@ export async function pruneLocaleFrames(
   }
 }
 
+/**
+ * Capture source propre à une langue: `<projet>/locale-sources/<langue>/<phone|tablet>/<nom>`,
+ * même nom de fichier que la capture source du projet qu'elle remplace (ex. une
+ * photo par marché sur la 1re capture). Les autres captures restent communes.
+ */
+export function localeSourcePath(
+  projectId: string,
+  locale: string,
+  device: ScreenshotDevice,
+  sourcePath: string
+): string {
+  const name = sourcePath.slice(sourcePath.lastIndexOf("/") + 1);
+  return `${projectId}/locale-sources/${locale}/${device}/${name}`;
+}
+
+function localeSourceOverride(
+  projectId: string,
+  locale: string,
+  device: ScreenshotDevice,
+  sourcePath: string
+): string | null {
+  const path = localeSourcePath(projectId, locale, device, sourcePath);
+  const dir = path.slice(0, path.lastIndexOf("/"));
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return listFiles(dir).some((f) => f.name === name) ? path : null;
+}
+
 export async function renderLocaleFrames(
   project: Project,
   locale: string,
@@ -233,13 +260,14 @@ export async function renderLocaleFrames(
   try {
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
+      const override = localeSourceOverride(project.id, locale, device, entry.path);
       const tRaster = performance.now();
       const frame = await renderFrame({
         width: size.width,
         height: size.height,
         style: resolvedStyle,
         caption: entry.caption,
-        screenshotDataUrl: entry.dataUrl,
+        screenshotDataUrl: override ? await downloadAsDataUrl(override) : entry.dataUrl,
         fonts,
         locale,
       });

@@ -51,6 +51,7 @@ import {
   type StoredFeatureGraphic,
 } from "./feature-graphic-layout";
 import {
+  featureGraphicContextFor,
   featureGraphicFingerprint,
   loadFeatureGraphicContext,
   resolveLocaleFeatureGraphicTexts,
@@ -349,7 +350,7 @@ export async function renderFeatureGraphic(opts: {
 
 /** Rend et enregistre la bannière d'une langue avec des textes déjà résolus. */
 export async function saveLocaleFeatureGraphic(
-  ctx: FeatureGraphicContext,
+  projectCtx: FeatureGraphicContext,
   opts: {
     locale: string;
     texts: FeatureGraphicTexts;
@@ -357,6 +358,7 @@ export async function saveLocaleFeatureGraphic(
     listing?: ListingHeadlineTexts | null;
   },
 ): Promise<LocaleFeatureGraphic> {
+  const ctx = featureGraphicContextFor(projectCtx, opts.locale);
   const jpeg = await renderFeatureGraphic({
     template: ctx.template,
     texts: opts.texts,

@@ -51,6 +51,15 @@ export function pushesFeatureGraphic(update: StoreUpdate, isDefaultLanguage: boo
 }
 
 /**
+ * L'icône de cette update part-elle sur sa langue ? Même règle que la bannière:
+ * l'icône localisée va sur SA langue, l'icône du projet seulement sur la langue
+ * par défaut (les autres langues en héritent côté Play).
+ */
+export function pushesIcon(update: StoreUpdate, isDefaultLanguage: boolean): boolean {
+  return Boolean(update.icon) && (update.iconLocalized === true || isDefaultLanguage);
+}
+
+/**
  * Une bannière locale partira-t-elle sur la langue par défaut de la fiche ? La
  * bannière unique du projet y va toujours; une bannière localisée seulement si
  * c'est celle de cette langue. Une bannière localisée d'une AUTRE langue ne
@@ -393,14 +402,37 @@ export async function publishPlayStoreListings(
         );
       }
 
-      // Icône: uniquement sur la langue par défaut de la fiche (même règle que le
-      // feature graphic). Le diff sha256 évite le ré-upload si elle est déjà en place.
-      if (update.icon && isDefaultLocale(lang)) {
+      // Icône: cf. pushesIcon. Le diff sha256 évite le ré-upload si elle est déjà
+      // en place.
+      if (update.icon && pushesIcon(update, isDefaultLocale(lang))) {
         const icon = update.icon;
         imageTasks.push(
           (async () => {
             const { changed } = await replaceImages(lang, IMAGE_TYPE_ICON, [icon]);
             iconLabels.push(changed ? "icon" : "icon (unchanged)");
+          })()
+        );
+      } else if (update.icon) {
+        // Langue sans icône localisée: une icône propre restée sur Play (icône
+        // localisée retirée d'ASOFAST) masquerait celle du projet. On la retire
+        // pour que la langue hérite de l'icône par défaut. Jamais si Play renvoie
+        // l'icône par défaut elle-même (même hash).
+        const defaultHash = sha256(update.icon.buffer);
+        imageTasks.push(
+          (async () => {
+            const remote = await listImages(lang, IMAGE_TYPE_ICON);
+            if (!remote.ok || remote.count === 0 || remote.hashes.every((h) => h === defaultHash)) {
+              return;
+            }
+            const delRes = await api(
+              `${API}/${packageName}/edits/${editId}/listings/${encodeURIComponent(lang)}/${IMAGE_TYPE_ICON}`,
+              { method: "DELETE", headers },
+              { timeoutMs: 30_000, label: `Google Play (${lang} icon: delete)` }
+            );
+            if (!delRes.ok && delRes.status !== 404) {
+              throw new Error(`delete icon ${delRes.status}: ${(await delRes.text()).slice(0, 200)}`);
+            }
+            iconLabels.push("icon (localized removed, uses default)");
           })()
         );
       }

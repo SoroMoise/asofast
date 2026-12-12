@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  BADGE_MIN_FONT_SIZE,
   badgeRowHeight,
   breakTokens,
   DEFAULT_FEATURE_GRAPHIC_TEMPLATE,
@@ -144,7 +145,7 @@ describe("layout helpers", () => {
     const word = (token: string) => (token === "क्ष" ? 0.6 : 1);
     expect(lineCount("क्ष क्ष", 100, 250, perChar)).toBeNull();
     expect(lineCount("क्ष क्ष", 100, 250, perChar, word)).toBe(1);
-    expect(fitBadgeFontSize(["क्ष"], 60, perChar)).toBe(14);
+    expect(fitBadgeFontSize(["क्ष"], 60, perChar)).toBe(BADGE_MIN_FONT_SIZE);
     expect(fitBadgeFontSize(["क्ष"], 60, perChar, word)).toBe(24);
     expect(
       fitHeadlineFontSize({ text: "क्ष", maxWidth: 30, maxHeight: 300, measure: perChar, measureToken: word }),
@@ -191,7 +192,7 @@ describe("layout helpers", () => {
 
   it("keeps badges on two rows at most when possible", () => {
     expect(fitBadgeFontSize(["Works offline", "Live rates", "148 currencies"], 480)).toBe(28);
-    expect(fitBadgeFontSize(["x".repeat(80)], 300)).toBe(14);
+    expect(fitBadgeFontSize(["x".repeat(80)], 300)).toBe(BADGE_MIN_FONT_SIZE);
   });
 
   it("grows badges as large as the height budget allows, on up to three rows", () => {

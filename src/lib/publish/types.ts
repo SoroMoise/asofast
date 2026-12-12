@@ -38,8 +38,14 @@ export type StoreUpdate = {
   screenshots?: StoreScreenshot[];
   /** iPad (App Store) / tablette 10" (Play Store). */
   screenshotsTablet?: StoreScreenshot[];
-  /** Icône 512×512 (Play Store uniquement — l'icône App Store vient du binaire). */
+  /**
+   * Icône 512×512 (Play Store uniquement — l'icône App Store vient du binaire).
+   * Icône du projet = langue par défaut seulement; icône localisée
+   * (`iconLocalized`) = poussée sur la langue de cette update.
+   */
   icon?: StoreScreenshot;
+  /** true quand `icon` est l'icône propre à cette langue. */
+  iconLocalized?: boolean;
   /**
    * Feature graphic 1024×500 (Play Store). Bannière unique du projet = langue par
    * défaut seulement; bannière localisée (`featureGraphicLocalized`) = poussée

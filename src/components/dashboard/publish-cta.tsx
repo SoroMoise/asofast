@@ -25,10 +25,15 @@ import type { StorePlatform } from "@/types";
 const LOCALE_BATCH_SIZE = 1;
 
 // Play Store: nombre de requêtes (= langues, vu LOCALE_BATCH_SIZE) partageant un
-// même edit avant de le committer. Un seul edit pour toutes les langues perdait
-// TOUTE la publication à la moindre coupure (edit jamais committé → fiche
-// inchangée sur le store); par groupes, chaque groupe terminé est acquis.
+// même edit avant de le committer. Pas 1: Google plafonne les commits par jour
+// (403 « Daily save quota exceeded » vu après ~50 commits). Si la langue qui doit
+// committer tombe avant le commit, le commit passe au lot suivant (même edit).
 const LOCALES_PER_EDIT = 10;
+
+// Play Store: langues en échec relancées automatiquement en fin de run, après une
+// pause qui laisse une coupure réseau passer. KNOB.
+const PLAY_RETRY_PASSES = 2;
+const PLAY_RETRY_DELAY_MS = 60_000;
 
 // Une ligne du feed = une langue. "pending" quand elle commence, "ok"/"fail"
 // quand elle finit. La liste sert de progression temps réel (streaming NDJSON).
@@ -193,6 +198,10 @@ export function PublishCta({
     // Play Store: edit partagé, ouvert au 1er lot et repassé aux suivants pour
     // que toute la publication tienne dans un seul edit (commit au dernier lot).
     let editId: string | undefined;
+    // Play: editId renvoyé par le dernier lot (présent = le lot est allé au bout,
+    // commit compris s'il était demandé) et commit reporté au lot suivant.
+    let lastDoneEditId: string | null = null;
+    let carryCommit = false;
 
     // Langues déjà comptées dans la barre. Une langue tombée AVANT sa mise à
     // jour (téléchargement des frames) n'émet aucun évènement "locale": elle
@@ -217,6 +226,7 @@ export function PublishCta({
       } else if (ev.type === "done") {
         // Capture l'edit partagé (Play) pour le repasser au lot suivant.
         if (ev.editId) editId = ev.editId;
+        lastDoneEditId = ev.editId ?? null;
         // Erreur de lot SANS résultat par langue (validation: privacy, feature
         // graphic, aucune fiche…) = bloquant, on interrompt.
         if (ev.error && (!ev.perLocale || ev.perLocale.length === 0)) {
@@ -240,72 +250,104 @@ export function PublishCta({
     };
 
     try {
-      for (let i = 0; i < localesToPublish.length; i += LOCALE_BATCH_SIZE) {
-        const batch = localesToPublish.slice(i, i + LOCALE_BATCH_SIZE);
-        const isLastBatch = i + LOCALE_BATCH_SIZE >= localesToPublish.length;
-        // App Store: on n'édite que le brouillon par défaut; on ne soumet en review
-        // Apple (dernier lot) QUE si l'utilisateur a coché l'option. Play: on
-        // committe l'edit partagé au DERNIER lot (→ review Google), les lots
-        // précédents ne font que remplir l'edit.
-        const endsEditGroup = (i / LOCALE_BATCH_SIZE + 1) % LOCALES_PER_EDIT === 0;
-        const commit =
-          store === "appstore" ? isLastBatch && submitForReview : isLastBatch || endsEditGroup;
+      const runPass = async (passLocales: string[]) => {
+        for (let i = 0; i < passLocales.length; i += LOCALE_BATCH_SIZE) {
+          const batch = passLocales.slice(i, i + LOCALE_BATCH_SIZE);
+          const isLastBatch = i + LOCALE_BATCH_SIZE >= passLocales.length;
+          // App Store: on n'édite que le brouillon par défaut; on ne soumet en review
+          // Apple (dernier lot) QUE si l'utilisateur a coché l'option. Play: on
+          // committe l'edit partagé au DERNIER lot (→ review Google), les lots
+          // précédents ne font que remplir l'edit.
+          const endsEditGroup = (i / LOCALE_BATCH_SIZE + 1) % LOCALES_PER_EDIT === 0;
+          const commit =
+            store === "appstore"
+              ? isLastBatch && submitForReview
+              : isLastBatch || endsEditGroup || carryCommit;
+          lastDoneEditId = null;
 
-        const res = await fetch(`/api/projects/${projectId}/publish`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            locales: batch,
-            commit,
-            editId,
-            // Google Play envoie désormais l'edit en review automatiquement;
-            // le paramètre changesNotSentForReview n'est plus supporté.
-            changesNotSentForReview: undefined,
-            scope: {
-              text: publishText,
-              screenshots: publishScreenshots,
-              storeAssets: publishStoreAssets,
-              privacyAndWhatsNew: publishPrivacyAndWhatsNew,
-            },
-          }),
-        });
-        if (!res.ok || !res.body) {
-          let msg = `HTTP ${res.status}`;
-          try {
-            const body = (await res.json()) as { error?: string };
-            if (body.error) msg = body.error;
-          } catch {
-            // réponse non-JSON — on garde le code HTTP.
-          }
-          throw new Error(msg);
-        }
-
-        // Lecture NDJSON: une ligne = un évènement, traité dès réception.
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = "";
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          let nl: number;
-          while ((nl = buf.indexOf("\n")) >= 0) {
-            const line = buf.slice(0, nl).trim();
-            buf = buf.slice(nl + 1);
-            if (!line) continue;
-            let ev: PublishEvent;
+          const res = await fetch(`/api/projects/${projectId}/publish`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              locales: batch,
+              commit,
+              editId,
+              // Google Play envoie désormais l'edit en review automatiquement;
+              // le paramètre changesNotSentForReview n'est plus supporté.
+              changesNotSentForReview: undefined,
+              scope: {
+                text: publishText,
+                screenshots: publishScreenshots,
+                storeAssets: publishStoreAssets,
+                privacyAndWhatsNew: publishPrivacyAndWhatsNew,
+              },
+            }),
+          });
+          if (!res.ok || !res.body) {
+            let msg = `HTTP ${res.status}`;
             try {
-              ev = JSON.parse(line) as PublishEvent;
+              const body = (await res.json()) as { error?: string };
+              if (body.error) msg = body.error;
             } catch {
-              continue; // ligne partielle/illisible — ignorée
+              // réponse non-JSON — on garde le code HTTP.
             }
-            // handleEvent peut throw (fatal / erreur de validation bloquante):
-            // on laisse remonter au catch externe.
-            handleEvent(ev);
+            throw new Error(msg);
+          }
+
+          // Lecture NDJSON: une ligne = un évènement, traité dès réception.
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let nl: number;
+            while ((nl = buf.indexOf("\n")) >= 0) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!line) continue;
+              let ev: PublishEvent;
+              try {
+                ev = JSON.parse(line) as PublishEvent;
+              } catch {
+                continue; // ligne partielle/illisible — ignorée
+              }
+              // handleEvent peut throw (fatal / erreur de validation bloquante):
+              // on laisse remonter au catch externe.
+              handleEvent(ev);
+            }
+          }
+          // Edit Play committé: le groupe suivant en ouvre un nouveau. Lot tombé
+          // avant son commit: l'edit reste ouvert et le lot suivant committe.
+          if (store === "playstore" && commit) {
+            if (lastDoneEditId) {
+              editId = undefined;
+              carryCommit = false;
+            } else {
+              carryCommit = Boolean(editId);
+            }
           }
         }
-        // Edit Play committé: le groupe suivant en ouvre un nouveau.
-        if (store === "playstore" && commit) editId = undefined;
+      };
+
+      const isFailed = (r: LocaleResult) =>
+        Boolean(r.error) || (r.updatedFields.length === 0 && !r.skipped);
+      await runPass(localesToPublish);
+      if (store === "playstore") {
+        for (let pass = 0; pass < PLAY_RETRY_PASSES; pass += 1) {
+          const retry = localesToPublish.filter((l) => {
+            const r = collected.find((c) => c.locale === l);
+            return r ? isFailed(r) : false;
+          });
+          if (retry.length === 0) break;
+          for (const l of retry) upsertFeed(l, { status: "pending", detail: "retrying shortly…" });
+          await new Promise((r) => setTimeout(r, PLAY_RETRY_DELAY_MS));
+          for (let k = collected.length - 1; k >= 0; k -= 1) {
+            if (retry.includes(collected[k].locale)) collected.splice(k, 1);
+          }
+          await runPass(retry);
+        }
       }
 
       const okCount = collected.filter((r) => r.updatedFields.length > 0 && !r.error).length;

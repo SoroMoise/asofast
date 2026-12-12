@@ -42,6 +42,7 @@ import {
 } from "./feature-graphic-layout";
 import {
   deleteLocaleFeatureGraphic,
+  featureGraphicContextFor,
   featureGraphicFingerprint,
   loadFeatureGraphicContext,
   localeFeatureGraphicStatus,
@@ -192,5 +193,28 @@ describe("localeFeatureGraphicStatus", () => {
   it("treats banners rendered before fingerprints existed as outdated", () => {
     storeBanner("fr-FR", { headline: "H", badges: [], manual: false, fingerprint: "" });
     expect(localeFeatureGraphicStatus(loadFeatureGraphicContext(P), "fr-FR", null).stale).toBe(true);
+  });
+});
+
+describe("illustration per language", () => {
+  it("uses the language's own illustration when there is one, the project's otherwise", () => {
+    store.set(`${P}/feature-graphic/art-locales/pt-BR.png`, Buffer.from("art-br"));
+    const ctx = loadFeatureGraphicContext(P);
+    const br = featureGraphicContextFor(ctx, "pt-BR");
+    expect(br.art.toString()).toBe("art-br");
+    expect(br.artHash).not.toBe(ctx.artHash);
+    expect(featureGraphicContextFor(ctx, "fr-FR")).toBe(ctx);
+    // Un code qui commence pareil ne prend pas l'illustration d'une autre langue.
+    expect(featureGraphicContextFor(ctx, "pt")).toBe(ctx);
+  });
+
+  it("marks a banner stale when its language's illustration changes", () => {
+    const ctx = loadFeatureGraphicContext(P);
+    store.set(`${P}/feature-graphic/art-locales/pt-BR.png`, Buffer.from("art-br"));
+    const fingerprint = featureGraphicFingerprint(featureGraphicContextFor(ctx, "pt-BR"), true);
+    storeBanner("pt-BR", { headline: "H", badges: [], manual: true, fingerprint });
+    expect(localeFeatureGraphicStatus(ctx, "pt-BR").stale).toBe(false);
+    store.set(`${P}/feature-graphic/art-locales/pt-BR.png`, Buffer.from("art-br-2"));
+    expect(localeFeatureGraphicStatus(ctx, "pt-BR").stale).toBe(true);
   });
 });
