@@ -35,6 +35,12 @@ const LOCALES_PER_EDIT = 10;
 const PLAY_RETRY_PASSES = 2;
 const PLAY_RETRY_DELAY_MS = 60_000;
 
+// Play refuse tout commit une fois son quota journalier atteint (remis à zéro à
+// minuit, heure du Pacifique): relancer ou continuer ne ferait qu'échouer.
+const PLAY_QUOTA_ERROR = /daily save quota/i;
+const PLAY_QUOTA_MESSAGE =
+  "Google Play daily save quota reached: not sent. Publish this language again after midnight Pacific time.";
+
 // Une ligne du feed = une langue. "pending" quand elle commence, "ok"/"fail"
 // quand elle finit. La liste sert de progression temps réel (streaming NDJSON).
 type FeedStatus = "pending" | "ok" | "fail" | "skip";
@@ -250,9 +256,18 @@ export function PublishCta({
     };
 
     try {
+      let quotaHit = false;
       const runPass = async (passLocales: string[]) => {
         for (let i = 0; i < passLocales.length; i += LOCALE_BATCH_SIZE) {
           const batch = passLocales.slice(i, i + LOCALE_BATCH_SIZE);
+          if (quotaHit) {
+            for (const l of batch) {
+              collected.push({ locale: l, updatedFields: [], error: PLAY_QUOTA_MESSAGE });
+              upsertFeed(l, { status: "fail", detail: PLAY_QUOTA_MESSAGE });
+              markCompleted(l);
+            }
+            continue;
+          }
           const isLastBatch = i + LOCALE_BATCH_SIZE >= passLocales.length;
           // App Store: on n'édite que le brouillon par défaut; on ne soumet en review
           // Apple (dernier lot) QUE si l'utilisateur a coché l'option. Play: on
@@ -318,6 +333,12 @@ export function PublishCta({
               handleEvent(ev);
             }
           }
+          if (
+            store === "playstore" &&
+            collected.some((r) => batch.includes(r.locale) && PLAY_QUOTA_ERROR.test(r.error ?? ""))
+          ) {
+            quotaHit = true;
+          }
           // Edit Play committé: le groupe suivant en ouvre un nouveau. Lot tombé
           // avant son commit: l'edit reste ouvert et le lot suivant committe.
           if (store === "playstore" && commit) {
@@ -340,7 +361,7 @@ export function PublishCta({
             const r = collected.find((c) => c.locale === l);
             return r ? isFailed(r) : false;
           });
-          if (retry.length === 0) break;
+          if (retry.length === 0 || quotaHit) break;
           for (const l of retry) upsertFeed(l, { status: "pending", detail: "retrying shortly…" });
           await new Promise((r) => setTimeout(r, PLAY_RETRY_DELAY_MS));
           for (let k = collected.length - 1; k >= 0; k -= 1) {
@@ -348,6 +369,11 @@ export function PublishCta({
           }
           await runPass(retry);
         }
+      }
+      if (quotaHit) {
+        problems.unshift(
+          "Google Play daily save quota reached: the remaining languages were not sent. Publish them again after midnight Pacific time."
+        );
       }
 
       const okCount = collected.filter((r) => r.updatedFields.length > 0 && !r.error).length;
