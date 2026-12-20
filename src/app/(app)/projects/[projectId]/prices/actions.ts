@@ -49,7 +49,11 @@ export async function reloadMatrix(projectId: string): Promise<MatrixState> {
   return loadMatrixState(getPricingSettings(projectId).matrixPath);
 }
 
-/** Associe une colonne de la matrice à un produit Play ("" pour la retirer). */
+/**
+ * Associe une colonne de la matrice à un produit Play. "" est gardé tel quel:
+ * « Not synced » choisi par l'utilisateur, que le préremplissage ne doit plus
+ * remplacer (une colonne absente du mapping, elle, n'a jamais été réglée).
+ */
 export async function saveColumnMapping(
   projectId: string,
   column: PriceColumn,
@@ -59,9 +63,7 @@ export async function saveColumnMapping(
   if (!PRICE_COLUMNS.includes(column)) return { error: "Unknown column." };
   if (ref && !splitRef(ref)) return { error: `'${ref}' is not a productId:optionId pair.` };
   const settings = getPricingSettings(projectId);
-  const mapping = { ...settings.mapping };
-  if (ref) mapping[column] = ref;
-  else delete mapping[column];
+  const mapping = { ...settings.mapping, [column]: ref };
   savePricingSettings(projectId, { ...settings, mapping });
   return {};
 }

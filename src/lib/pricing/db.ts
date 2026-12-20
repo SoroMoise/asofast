@@ -41,7 +41,8 @@ function ensureTables(): void {
   ready = true;
 }
 
-/** Colonne de la matrice -> "productId:optionId" (base plan ou purchase option). */
+/** Colonne de la matrice -> "productId:optionId" (base plan ou purchase option).
+ *  "" = « Not synced » choisi explicitement; colonne absente = jamais réglée. */
 export type PriceMapping = Partial<Record<PriceColumn, string>>;
 
 export type PricingSettings = { matrixPath: string; mapping: PriceMapping };

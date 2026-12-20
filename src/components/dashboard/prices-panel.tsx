@@ -77,6 +77,9 @@ export function PricesPanel({
 
   const [simulation, setSimulation] = React.useState<Simulation | null>(null);
   const [simulating, setSimulating] = React.useState(false);
+  // Un seul envoi à la fois: deux base plans d'un même abonnement partent dans
+  // le même PATCH (le serveur sérialise aussi, voir lib/pricing/lock.ts).
+  const [applyingColumn, setApplyingColumn] = React.useState<PriceColumn | null>(null);
 
   const countries = React.useMemo(
     () => new Map(matrix.regions.map((r) => [r.region, r.country])),
@@ -85,12 +88,7 @@ export function PricesPanel({
 
   const updateMapping = React.useCallback(
     async (column: PriceColumn, ref: string) => {
-      setMapping((m) => {
-        const next = { ...m };
-        if (ref) next[column] = ref;
-        else delete next[column];
-        return next;
-      });
+      setMapping((m) => ({ ...m, [column]: ref }));
       setSimulation(null);
       const res = await saveColumnMapping(projectId, column, ref);
       setMappingError(res.error ?? null);
@@ -115,20 +113,12 @@ export function PricesPanel({
     void loadCatalog();
   }, [loadCatalog]);
 
-  // Préremplit une colonne sans produit avec ce que la matrice note sous "produits",
-  // une fois par colonne et par lecture du catalogue (« Not synced » choisi ensuite
-  // reste respecté). La matrice peut arriver après le catalogue: suivi par colonne.
-  const prefilled = React.useRef<{ catalog: Catalog | null; columns: Set<PriceColumn> }>({
-    catalog: null,
-    columns: new Set(),
-  });
+  // Préremplit une colonne jamais réglée avec ce que la matrice note sous
+  // "produits". « Not synced » est enregistré ("") et n'est donc jamais remplacé.
   React.useEffect(() => {
     if (!catalog) return;
-    if (prefilled.current.catalog !== catalog) prefilled.current = { catalog, columns: new Set() };
     for (const column of matrix.columns) {
-      if (prefilled.current.columns.has(column)) continue;
-      prefilled.current.columns.add(column);
-      if (mapping[column]) continue;
+      if (column in mapping) continue;
       const options = COLUMN_KIND[column] === "subscription" ? catalog.subscriptions : catalog.oneTime;
       const ref = suggestedRef(matrix.products[column], options);
       if (ref) void updateMapping(column, ref);
@@ -162,7 +152,7 @@ export function PricesPanel({
   }
 
   const mappedColumns = matrix.columns.filter((c) => mapping[c]);
-  const canSimulate = matrix.ready && mappedColumns.length > 0 && !simulating;
+  const canSimulate = matrix.ready && mappedColumns.length > 0 && !simulating && !applyingColumn;
 
   return (
     <div className="flex flex-col gap-6">
@@ -294,7 +284,9 @@ export function PricesPanel({
                 key={product.column}
                 projectId={projectId}
                 product={product}
-                canApply={matrix.ready && !simulating && !simulation.error}
+                canApply={matrix.ready && !simulating && !simulation.error && !applyingColumn}
+                applying={applyingColumn === product.column}
+                onApplyingChange={(on) => setApplyingColumn(on ? product.column : null)}
                 onApplied={() => {
                   router.refresh();
                   void runSimulation();
@@ -423,30 +415,41 @@ function ProductResult({
   projectId,
   product,
   canApply,
+  applying,
+  onApplyingChange,
   onApplied,
 }: {
   projectId: string;
   product: ProductSimulation;
+  /** Faux pendant une simulation ou l'envoi d'un autre produit. */
   canApply: boolean;
+  applying: boolean;
+  onApplyingChange: (applying: boolean) => void;
   onApplied: () => void;
 }) {
   const [confirming, setConfirming] = React.useState(false);
-  const [applying, setApplying] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [warning, setWarning] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
   const same = product.lines.filter((l) => l.status === "same").length;
 
   async function apply() {
-    setApplying(true);
+    onApplyingChange(true);
     setError(null);
+    setWarning(null);
     const res = await applyPrices(projectId, product.column, product.fingerprint);
-    setApplying(false);
+    onApplyingChange(false);
     setConfirming(false);
     if (res.error || !res.result) {
       setError(res.error ?? "Applying failed.");
       return;
     }
-    setDone(`Applied to ${res.result.applied} countr${res.result.applied > 1 ? "ies" : "y"} (regions version ${res.result.regionsVersion}).`);
+    const { applied, regionsVersion, confirmedByReading, historyError } = res.result;
+    setDone(
+      `Applied to ${applied} countr${applied > 1 ? "ies" : "y"} (regions version ${regionsVersion}).` +
+        (confirmedByReading ? " Google Play did not answer in time, but reading the product back shows the new prices." : "")
+    );
+    if (historyError) setWarning(`The prices are in Google Play, but the history could not be saved: ${historyError}`);
     onApplied();
   }
 
@@ -506,6 +509,7 @@ function ProductResult({
           {done}
         </p>
       ) : null}
+      {warning ? <Alert>{warning}</Alert> : null}
       {error ? <Alert>{error}</Alert> : null}
 
       {!product.error && product.changes === 0 ? (
@@ -529,7 +533,7 @@ function ProductResult({
               </p>
             )}
             <div className="flex gap-2">
-              <Button type="button" variant="destructive" onClick={apply} disabled={applying || !canApply}>
+              <Button type="button" variant="destructive" onClick={apply} disabled={!canApply}>
                 {applying ? (
                   <>
                     <Spinner /> Applying…

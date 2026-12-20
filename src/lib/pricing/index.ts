@@ -44,6 +44,7 @@ import {
   type ProductPlan,
   type RegionStatus,
 } from "./plan";
+import { withLock } from "./lock";
 import {
   getOneTimeProduct,
   getSubscription,
@@ -52,6 +53,7 @@ import {
   listSubscriptions,
   patchOneTimeProduct,
   patchSubscription,
+  PlayPricingError,
 } from "./play";
 
 const MAX_MATRIX_BYTES = 1024 * 1024;
@@ -305,13 +307,29 @@ export async function simulate(projectId: string): Promise<Simulation> {
   return { regionsVersion, products };
 }
 
-export type ApplyResult = { applied: number; regionsVersion: string };
+export type ApplyResult = {
+  applied: number;
+  regionsVersion: string;
+  /** L'envoi a abouti mais l'historique n'a pas pu être écrit. */
+  historyError?: string;
+  /** Pas de réponse de Google à l'envoi, mais une relecture montre les nouveaux prix. */
+  confirmedByReading?: boolean;
+};
 
 /**
  * Envoie UNE colonne à Play. Relit Play et la matrice, et refuse si les
- * changements diffèrent de la simulation confirmée par l'utilisateur.
+ * changements diffèrent de la simulation confirmée par l'utilisateur. Les envois
+ * d'un même projet passent l'un après l'autre (voir lock.ts).
  */
-export async function applyColumn(
+export function applyColumn(
+  projectId: string,
+  column: PriceColumn,
+  expectedFingerprint: string
+): Promise<ApplyResult> {
+  return withLock(`prices:${projectId}`, () => applyColumnNow(projectId, column, expectedFingerprint));
+}
+
+async function applyColumnNow(
   projectId: string,
   column: PriceColumn,
   expectedFingerprint: string
@@ -324,36 +342,62 @@ export async function applyColumn(
   const matrix = await readyMatrix(settings.matrixPath);
 
   const token = await playToken(projectId);
-  const plan = await planColumn(token, project.store_identifier, matrix, column, ref);
+  const packageName = project.store_identifier;
+  const plan = await planColumn(token, packageName, matrix, column, ref);
   if (planFingerprint(plan) !== expectedFingerprint) {
     throw new Error("Google Play or the matrix changed since the simulation. Simulate again, then apply.");
   }
   const changes = changedLines(plan);
   if (changes.length === 0) throw new Error("Nothing to change: Google Play already holds these prices.");
 
-  const regionsVersion = await latestRegionsVersion(token, project.store_identifier);
-  if (COLUMN_KIND[column] === "subscription") {
-    await patchSubscription(token, project.store_identifier, ids.productId, plan.body, regionsVersion);
-  } else {
-    await patchOneTimeProduct(token, project.store_identifier, ids.productId, plan.body, regionsVersion);
+  const regionsVersion = await latestRegionsVersion(token, packageName);
+  let confirmedByReading = false;
+  try {
+    if (COLUMN_KIND[column] === "subscription") {
+      await patchSubscription(token, packageName, ids.productId, plan.body, regionsVersion);
+    } else {
+      await patchOneTimeProduct(token, packageName, ids.productId, plan.body, regionsVersion);
+    }
+  } catch (e) {
+    // Une réponse 4xx de Google: rien n'a été appliqué. Sans réponse (délai,
+    // coupure) ou sur un 5xx, l'envoi a pu aboutir: on relit le produit.
+    if (e instanceof PlayPricingError && e.status < 500) throw e;
+    let landed: boolean;
+    try {
+      const after = await planColumn(token, packageName, matrix, column, ref);
+      landed = changedLines(after).length === 0;
+    } catch {
+      throw new Error(
+        `${errorMessage(e)} The product could not be read again to check whether Google Play applied the change: simulate again to see what Google Play holds.`
+      );
+    }
+    if (!landed) throw new Error(`${errorMessage(e)} Google Play was read again: the new prices are not there.`);
+    confirmedByReading = true;
   }
 
-  recordPriceChanges(
-    projectId,
-    changes.map((l) => ({
-      column,
-      productId: ids.productId,
-      optionId: ids.optionId,
-      region: l.region,
-      currency: l.after.currencyCode,
-      oldPrice: l.before ? moneyAmount(l.before) : null,
-      newPrice: moneyAmount(l.after),
-    }))
-  );
   console.info(
     `[prices] project=${projectId} ${column} ${ref}: ${changes.length} region(s) applied, regions ${regionsVersion}`
   );
-  return { applied: changes.length, regionsVersion };
+  let historyError: string | undefined;
+  try {
+    recordPriceChanges(
+      projectId,
+      changes.map((l) => ({
+        column,
+        productId: ids.productId,
+        optionId: ids.optionId,
+        region: l.region,
+        currency: l.after.currencyCode,
+        oldPrice: l.before ? moneyAmount(l.before) : null,
+        newPrice: moneyAmount(l.after),
+      }))
+    );
+  } catch (e) {
+    // Les prix sont dans Play: on le dit, plutôt que d'annoncer un échec.
+    historyError = errorMessage(e);
+    console.error(`[prices] project=${projectId} ${column}: history not saved: ${historyError}`);
+  }
+  return { applied: changes.length, regionsVersion, historyError, confirmedByReading };
 }
 
 export function errorMessage(e: unknown): string {
