@@ -12,6 +12,7 @@ import { MarkPublishedButton } from "@/components/dashboard/mark-published-butto
 import { LegalLinksEditor } from "@/components/dashboard/legal-links-editor";
 import { WhatsNewEditor } from "@/components/dashboard/whats-new-editor";
 import { ProjectBusyProvider } from "@/components/dashboard/project-busy";
+import { ProjectTabs } from "@/components/dashboard/project-tabs";
 import { PublishCta } from "@/components/dashboard/publish-cta";
 import { ScreenshotGenerator } from "@/components/dashboard/screenshot-generator";
 import { StoreConnect } from "@/components/dashboard/store-connect";
@@ -103,6 +104,8 @@ export default async function ProjectDetailPage({
           {!project.published ? <MarkPublishedButton projectId={project.id} /> : null}
         </div>
       </div>
+
+      <ProjectTabs projectId={project.id} store={project.store} active="listing" />
 
       <Card>
         <CardHeader>

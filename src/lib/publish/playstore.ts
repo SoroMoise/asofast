@@ -79,7 +79,7 @@ function toPlayLanguage(code: string): string {
   return PLAY_LANGUAGE_OVERRIDES[code] ?? code;
 }
 
-async function accessToken(serviceAccountJson: string): Promise<string> {
+export async function accessToken(serviceAccountJson: string): Promise<string> {
   let credentials: JWTInput;
   try {
     credentials = JSON.parse(serviceAccountJson) as JWTInput;
